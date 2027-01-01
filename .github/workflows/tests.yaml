@@ -1,19 +1,57 @@
-name: Unit tests
-
+name: JSXGraph histogram precision verification
 on:
-  pull_request:
   push:
-    branches: [main]
-
+    branches: [ci/jsxgraph-histogram-offset-tests]
+permissions:
+  contents: read
+concurrency:
+  group: jsxgraph-histogram-offset-tests
+  cancel-in-progress: true
+env:
+  CI: 'true'
+  npm_config_ignore_scripts: 'true'
+  npm_config_audit: 'false'
+  npm_config_fund: 'false'
 jobs:
-  tests:
+  verify:
+    if: github.repository == 'Klimptoon/jsxgraph' && github.ref == 'refs/heads/ci/jsxgraph-histogram-offset-tests'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          node-version: "24"
-          cache: "npm"
-          cache-dependency-path: package-lock.json
-      - run: npm ci
-      - run: npm run test
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.x'
+          package-manager-cache: false
+      - name: Verify unchanged dependency manifest and lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object package.json)" = "ab54751256024ffdf5565a5513e06cfd3cb7e932"
+          test "$(git hash-object package-lock.json)" = "86e457d6402581761fa1aed5cf51d69747ec12d0"
+          test ! -e .npmrc
+          test "$(npm config get ignore-scripts)" = true
+      - name: Frozen dependencies, no lifecycle scripts
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          test "$(git hash-object package-lock.json)" = "86e457d6402581761fa1aed5cf51d69747ec12d0"
+          test "$(git hash-object package.json)" = "ab54751256024ffdf5565a5513e06cfd3cb7e932"
+      - name: Documented full source eslint
+        run: npm run eslint
+      - name: Verify existing runner browser, no download
+        shell: bash
+        run: |
+          command -v google-chrome || command -v chromium || command -v chromium-browser
+          if command -v google-chrome >/dev/null; then google-chrome --version; elif command -v chromium >/dev/null; then chromium --version; else chromium-browser --version; fi
+      - name: Documented full native Karma unit suite and build
+        run: npm run test
+      - name: Changed-file format check
+        run: ./node_modules/.bin/prettier --check src/math/statistics.js test/testStatistics.js
+      - name: Documented full format check
+        run: npm run check-format
