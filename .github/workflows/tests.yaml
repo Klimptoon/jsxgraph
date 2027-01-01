@@ -53,3 +53,4 @@ jobs:
         run: npm run test
       - name: Documented full format check
         run: npm run check-format
+# Trigger exact narrow formatting and full documented checks.
