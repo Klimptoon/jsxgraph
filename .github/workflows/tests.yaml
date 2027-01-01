@@ -93,3 +93,4 @@ jobs:
         run: ./node_modules/.bin/prettier --check src/math/statistics.js test/testStatistics.js
       - name: Documented full format check
         run: npm run check-format
+# Trigger independently reviewed scoped formatting and full native verification.
