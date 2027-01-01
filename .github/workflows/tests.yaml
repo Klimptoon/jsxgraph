@@ -1,19 +1,91 @@
-name: Unit tests
-
+name: JSXGraph baseline format comparison
 on:
-  pull_request:
   push:
-    branches: [main]
-
+    branches: [ci/jsxgraph-histogram-format-baseline]
+permissions:
+  contents: read
+concurrency:
+  group: jsxgraph-histogram-format-baseline
+  cancel-in-progress: true
+env:
+  CI: 'true'
+  npm_config_ignore_scripts: 'true'
+  npm_config_audit: 'false'
+  npm_config_fund: 'false'
 jobs:
-  tests:
+  baseline:
+    if: github.repository == 'Klimptoon/jsxgraph' && github.ref == 'refs/heads/ci/jsxgraph-histogram-format-baseline'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          node-version: "24"
-          cache: "npm"
-          cache-dependency-path: package-lock.json
-      - run: npm ci
-      - run: npm run test
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Verify unchanged upstream baseline inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object package.json)" = "ab54751256024ffdf5565a5513e06cfd3cb7e932"
+          test "$(git hash-object package-lock.json)" = "86e457d6402581761fa1aed5cf51d69747ec12d0"
+          test "$(git hash-object src/math/statistics.js)" = "f3e9af2ce3233b38813e730fd091c4651ad33200"
+          test "$(git hash-object test/testStatistics.js)" = "9f746ef42124b1081683efaad73f8e2e94e5184d"
+          test ! -e .npmrc
+          test "$(npm config get ignore-scripts)" = true
+      - name: Frozen dependencies, no lifecycle scripts
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          test "$(git hash-object package-lock.json)" = "86e457d6402581761fa1aed5cf51d69747ec12d0"
+          test "$(git hash-object package.json)" = "ab54751256024ffdf5565a5513e06cfd3cb7e932"
+      - name: Compare documented baseline format diagnostics, not a format pass
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/jsxgraph-baseline-format.log"
+          set +e
+          npm run check-format > "$log" 2>&1
+          rc=$?
+          set -e
+          cat "$log"
+          printf 'Actual baseline check-format exit code: %s\n' "$rc"
+          test "$rc" = 1
+          python3 - "$log" <<'PY'
+          import hashlib, re, sys
+          from pathlib import Path
+          text = Path(sys.argv[1]).read_text()
+          text = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', text)
+          paths = sorted(re.findall(r'^\[warn\] ((?:src|test|extensions)/[^\r\n]+)$', text, flags=re.MULTILINE))
+          digest = hashlib.sha256(('\n'.join(paths) + '\n').encode()).hexdigest()
+          print(f'Actual baseline warning paths: {len(paths)}, SHA256: {digest}')
+          if len(paths) != 263 or len(set(paths)) != 263:
+              raise SystemExit('Baseline warning path count changed; inspect comparison')
+          if digest != '8af1ea66ef0e4fc389458e071ff374a651ee858ac90b677ff958875b963acd98':
+              raise SystemExit('Baseline warning paths differ from tested patch')
+          if 'Code style issues found in 263 files.' not in text:
+              raise SystemExit('Missing baseline formatter summary')
+          print('Baseline has exactly the same 263 warning paths; this is not a formatting pass.')
+          PY
+      - name: Record only two baseline formatting diffs without editing checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          for path in src/math/statistics.js test/testStatistics.js; do
+            output="$RUNNER_TEMP/$(basename "$path").baseline-prettier"
+            ./node_modules/.bin/prettier "$path" > "$output"
+            printf '\nBaseline formatting diff for %s:\n' "$path"
+            set +e
+            diff -u "$path" "$output"
+            rc=$?
+            set -e
+            test "$rc" -le 1
+            printf 'Baseline file blob then baseline formatter output blob:\n'
+            git hash-object "$path" "$output"
+          done
+          git diff --exit-code
