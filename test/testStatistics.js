@@ -180,16 +180,18 @@ describe("Test JXG.Mat.Statistics", function () {
         expect(JXG.Math.Statistics.histogram(data, { bins: 2 })[0]).toEqual([4, 3]);
 
         mi = 1700000000000000;
-        expect(JXG.Math.Statistics.histogram([mi - 1], { bins: 2, range: [mi, mi + 2] })[0]).toEqual([
-            0, 0
-        ]);
+        expect(
+            JXG.Math.Statistics.histogram([mi - 1], { bins: 2, range: [mi, mi + 2] })[0]
+        ).toEqual([0, 0]);
     });
 
     it("histogram keeps values just inside the range and ignores values just outside", function () {
-        expect(JXG.Math.Statistics.histogram([0, 0.99999999999, 1], { bins: 2, range: [0, 1] })[0]).toEqual([
-            1, 2
+        expect(
+            JXG.Math.Statistics.histogram([0, 0.99999999999, 1], { bins: 2, range: [0, 1] })[0]
+        ).toEqual([1, 2]);
+        expect(JXG.Math.Statistics.histogram([-1e-12], { bins: 2, range: [0, 1] })[0]).toEqual([
+            0, 0
         ]);
-        expect(JXG.Math.Statistics.histogram([-1e-12], { bins: 2, range: [0, 1] })[0]).toEqual([0, 0]);
     });
 
     it("histogram retains counts when rounded bin edges coincide", function () {
