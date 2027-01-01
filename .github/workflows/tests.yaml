@@ -42,44 +42,6 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           test "$(git hash-object package-lock.json)" = "86e457d6402581761fa1aed5cf51d69747ec12d0"
           test "$(git hash-object package.json)" = "ab54751256024ffdf5565a5513e06cfd3cb7e932"
-      - name: Format only the two changed files in the temporary checkout
-        shell: bash
-        run: |
-          set -euo pipefail
-          ./node_modules/.bin/prettier --write src/math/statistics.js test/testStatistics.js
-          git diff --unified=3 -- src/math/statistics.js test/testStatistics.js
-          git hash-object src/math/statistics.js test/testStatistics.js
-          node - <<'JS'
-          const fs = require('node:fs');
-          const {execFileSync} = require('node:child_process');
-          const espree = require('espree');
-          const ast = text => JSON.stringify(espree.parse(text, {ecmaVersion: 'latest', sourceType: 'module'}), (key, value) => ['start', 'end', 'range', 'loc', 'raw'].includes(key) ? undefined : value);
-          for (const path of ['src/math/statistics.js', 'test/testStatistics.js']) {
-            const before = execFileSync('git', ['show', `HEAD:${path}`], {encoding: 'utf8'});
-            if (ast(before) !== ast(fs.readFileSync(path, 'utf8'))) throw Error(`Unexpected AST change: ${path}`);
-          }
-          JS
-          python3 - <<'PY'
-          import re, subprocess
-          paths = subprocess.check_output(['git', 'diff', '--name-only'], text=True).splitlines()
-          limits = {'src/math/statistics.js': (1428, 1486), 'test/testStatistics.js': (155, 206)}
-          if any(path not in limits for path in paths):
-              raise SystemExit('Unexpected formatted path')
-          for path in paths:
-              lo, hi = limits[path]
-              diff = subprocess.check_output(['git', 'diff', '--unified=0', '--', path], text=True)
-              for line in diff.splitlines():
-                  if line.startswith('@@'):
-                      match = re.match(r'^@@ -(\d+)(?:,(\d+))? \+', line)
-                      if not match:
-                          raise SystemExit('Cannot parse format hunk')
-                      start = int(match.group(1))
-                      count = int(match.group(2) or '1')
-                      if start < lo or start + max(0, count - 1) > hi:
-                          raise SystemExit('Format hunk outside reviewed changed span')
-          PY
-      - name: Verify changed-file formatting before tests
-        run: ./node_modules/.bin/prettier --check src/math/statistics.js test/testStatistics.js
       - name: Documented full source eslint
         run: npm run eslint
       - name: Verify existing runner browser, no download
@@ -89,8 +51,5 @@ jobs:
           if command -v google-chrome >/dev/null; then google-chrome --version; elif command -v chromium >/dev/null; then chromium --version; else chromium-browser --version; fi
       - name: Documented full native Karma unit suite and build
         run: npm run test
-      - name: Changed-file format check
-        run: ./node_modules/.bin/prettier --check src/math/statistics.js test/testStatistics.js
       - name: Documented full format check
         run: npm run check-format
-# Trigger independently reviewed scoped formatting and full native verification.
