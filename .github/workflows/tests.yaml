@@ -89,3 +89,4 @@ jobs:
             git hash-object "$path" "$output"
           done
           git diff --exit-code
+# Trigger independent exact upstream formatting comparison.
