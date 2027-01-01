@@ -1477,7 +1477,12 @@ Mat.Statistics = {
             if (x[i] === ma || k === num_bins) {
                 // The last bin includes the upper end of the range
                 k = num_bins - 1;
-            } else if (k >= 0 && k + 1 < num_bins && bins[k] < bins[k + 1] && x[i] >= bins[k + 1]) {
+            } else if (
+                k >= 0 &&
+                k + 1 < num_bins &&
+                bins[k] < bins[k + 1] &&
+                x[i] >= bins[k + 1]
+            ) {
                 k += 1;
             }
             if (k >= 0 && k < num_bins) {
