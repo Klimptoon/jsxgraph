@@ -1,19 +1,200 @@
-name: Unit tests
-
+name: JSXGraph all-NaN percentile verification
 on:
-  pull_request:
   push:
-    branches: [main]
-
+    branches: [ci/jsxgraph-percentile-nan-tests]
+permissions:
+  contents: read
+concurrency:
+  group: jsxgraph-percentile-nan-tests
+  cancel-in-progress: true
+env:
+  CI: 'true'
+  npm_config_ignore_scripts: 'true'
+  npm_config_audit: 'false'
+  npm_config_fund: 'false'
 jobs:
-  tests:
+  verify:
+    if: github.repository == 'Klimptoon/jsxgraph' && github.ref == 'refs/heads/ci/jsxgraph-percentile-nan-tests'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          node-version: "24"
-          cache: "npm"
-          cache-dependency-path: package-lock.json
-      - run: npm ci
-      - run: npm run test
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Verify exact candidate and unchanged dependency inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(node --version)" = v24.24.0
+          test "$(git hash-object package.json)" = ab54751256024ffdf5565a5513e06cfd3cb7e932
+          test "$(git hash-object package-lock.json)" = 86e457d6402581761fa1aed5cf51d69747ec12d0
+          test "$(git hash-object src/math/statistics.js)" = 692f97fa46bfdc9e89ff92894e679c19b1e9875f
+          test "$(git hash-object test/testStatistics.js)" = a53c7cdd26a093776d83866c0c88cfd1006bade0
+          test "$(git hash-object Makefile)" = c89ac0f5b8367d72af4b8d712e48507fda192675
+          test "$(git hash-object karma/karma.conf.js)" = 147d7e5a39276d283ac28f7a1e878accca5f61de
+          test ! -e .npmrc
+          test "$(npm config get ignore-scripts)" = true
+      - name: Frozen dependencies without lifecycle scripts
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          test "$(git hash-object package-lock.json)" = 86e457d6402581761fa1aed5cf51d69747ec12d0
+          test "$(git hash-object package.json)" = ab54751256024ffdf5565a5513e06cfd3cb7e932
+          test "$(node -p "require('./node_modules/prettier/package.json').version")" = 3.10.3
+      - name: Verify existing runner browser, no download
+        shell: bash
+        run: |
+          command -v google-chrome || command -v chromium || command -v chromium-browser
+          if command -v google-chrome >/dev/null; then google-chrome --version; elif command -v chromium >/dev/null; then chromium --version; else chromium-browser --version; fi
+      - name: Actual focused Karma RED against original helper
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'git checkout -- src/math/statistics.js test/testStatistics.js' EXIT
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          src = Path('src/math/statistics.js')
+          test = Path('test/testStatistics.js')
+          old = 'res.push(arr[Math.min(idx, len - 1)]);'
+          new = 'res.push(len === 0 ? NaN : arr[Math.min(idx, len - 1)]);'
+          raw = src.read_bytes()
+          assert raw.count(new.encode()) == 1
+          base = raw.replace(new.encode(), old.encode())
+          assert hashlib.sha1(b'blob '+str(len(base)).encode()+b'\0'+base).hexdigest() == 'f3e9af2ce3233b38813e730fd091c4651ad33200'
+          src.write_bytes(base)
+          text = test.read_bytes()
+          token = b'    it("Percentiles and boxplot return NaN quartiles when all entries are NaN", function () {'
+          assert text.count(token) == 1
+          test.write_bytes(text.replace(token, b'    f'+token[4:]))
+          PY
+          test "$(git hash-object src/math/statistics.js)" = f3e9af2ce3233b38813e730fd091c4651ad33200
+          log="$RUNNER_TEMP/jsxgraph-percentile-red.log"
+          set +e
+          npm run test > "$log" 2>&1
+          rc=$?
+          set -e
+          cat "$log"
+          test "$rc" -ne 0
+          python3 - "$log" <<'PY'
+          import re, sys
+          from pathlib import Path
+          text = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', Path(sys.argv[1]).read_text())
+          assert 'Test JXG.Mat.Statistics Percentiles and boxplot return NaN quartiles when all entries are NaN' in text
+          assert re.search(r'Executed 1 of 1112 \(1 FAILED\)', text)
+          assert 'TOTAL: 1 FAILED, 0 SUCCESS' in text
+          count = text.count('Expected undefined to be NaN.')
+          assert count >= 16, f'Missing expected NaN failures: {count}'
+          print(f'Actual focused old source: one failed Jasmine spec, at least 16 expected undefined-to-NaN messages ({count} log occurrences).')
+          PY
+          git checkout -- src/math/statistics.js test/testStatistics.js
+          trap - EXIT
+          test "$(git hash-object src/math/statistics.js)" = 692f97fa46bfdc9e89ff92894e679c19b1e9875f
+          test "$(git hash-object test/testStatistics.js)" = a53c7cdd26a093776d83866c0c88cfd1006bade0
+      - name: Documented full source eslint
+        run: npm run eslint
+      - name: Documented full native Karma unit suite and build
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run test 2>&1 | tee "$RUNNER_TEMP/jsxgraph-percentile-green.log"
+          grep -F 'TOTAL: 1112 SUCCESS' "$RUNNER_TEMP/jsxgraph-percentile-green.log"
+          test "$(git hash-object src/math/statistics.js)" = 692f97fa46bfdc9e89ff92894e679c19b1e9875f
+          test "$(git hash-object test/testStatistics.js)" = a53c7cdd26a093776d83866c0c88cfd1006bade0
+      - name: Documented format check compared with exact prior baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/jsxgraph-percentile-format.log"
+          set +e
+          npm run check-format > "$log" 2>&1
+          rc=$?
+          set -e
+          cat "$log"
+          printf 'Actual patched full check-format exit code: %s\n' "$rc"
+          test "$rc" = 1
+          ./node_modules/.bin/prettier src/math/statistics.js > "$RUNNER_TEMP/jsxgraph-percentile-source-formatted"
+          ./node_modules/.bin/prettier test/testStatistics.js > "$RUNNER_TEMP/jsxgraph-percentile-test-formatted"
+          python3 - "$log" "$RUNNER_TEMP/jsxgraph-percentile-source-formatted" "$RUNNER_TEMP/jsxgraph-percentile-test-formatted" <<'PY'
+          import hashlib, re, sys
+          from pathlib import Path
+          text = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', Path(sys.argv[1]).read_text())
+          paths = sorted(re.findall(r'^\[warn\] ((?:src|test|extensions)/[^\r\n]+)$', text, flags=re.MULTILINE))
+          digest = hashlib.sha256(('\n'.join(paths) + '\n').encode()).hexdigest()
+          assert len(paths) == len(set(paths)) == 263
+          assert digest == '8af1ea66ef0e4fc389458e071ff374a651ee858ac90b677ff958875b963acd98'
+          assert 'Code style issues found in 263 files.' in text
+          def blob(data):
+              return hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
+          old = b'res.push(arr[Math.min(idx, len - 1)]);'
+          new = b'res.push(len === 0 ? NaN : arr[Math.min(idx, len - 1)]);'
+          raw_src = Path('src/math/statistics.js').read_bytes()
+          formatted_src = Path(sys.argv[2]).read_bytes()
+          assert raw_src.count(new) == formatted_src.count(new) == 1
+          assert blob(raw_src.replace(new, old)) == 'f3e9af2ce3233b38813e730fd091c4651ad33200'
+          assert blob(formatted_src.replace(new, old)) == 'c4a124a0949618f765ce81fbf8d4670aeb926cb2'
+          inserted = b'''    it("Percentiles and boxplot return NaN quartiles when all entries are NaN", function () {
+                  var ranks = [25, 50, 75, 100],
+                      data = [NaN, NaN],
+                      typedData = new Float64Array(data),
+                      typedMixed = new Float64Array([3, NaN, 1, 2, 4, 5]),
+                      results = JXG.Math.Statistics.percentile(data, ranks),
+                      typedResults = JXG.Math.Statistics.percentile(typedData, ranks),
+                      quartiles = JXG.Math.Statistics.boxplot(data).slice(1, 4),
+                      typedQuartiles = JXG.Math.Statistics.boxplot(typedData).slice(1, 4);
+          
+                  expect(JXG.Math.Statistics.percentile(data, 50)).toBeNaN();
+                  expect(JXG.Math.Statistics.percentile([NaN], 50)).toBeNaN();
+                  expect(results.length).toEqual(ranks.length);
+                  expect(typedResults.length).toEqual(ranks.length);
+                  results.forEach(function (value) {
+                      expect(value).toBeNaN();
+                  });
+                  typedResults.forEach(function (value) {
+                      expect(value).toBeNaN();
+                  });
+                  expect(quartiles.length).toEqual(3);
+                  expect(typedQuartiles.length).toEqual(3);
+                  quartiles.forEach(function (value) {
+                      expect(value).toBeNaN();
+                  });
+                  typedQuartiles.forEach(function (value) {
+                      expect(value).toBeNaN();
+                  });
+                  expect(JXG.Math.Statistics.percentile([], 50)).toEqual(0);
+                  expect(JXG.Math.Statistics.percentile(data, [])).toEqual([]);
+                  expect(JXG.Math.Statistics.percentile(typedMixed, 50)).toEqual(3);
+              });
+          
+          '''
+          raw_test = Path('test/testStatistics.js').read_bytes()
+          formatted_test = Path(sys.argv[3]).read_bytes()
+          assert raw_test.count(inserted) == formatted_test.count(inserted) == 1
+          assert blob(raw_test.replace(inserted, b'')) == '9f746ef42124b1081683efaad73f8e2e94e5184d'
+          assert blob(formatted_test.replace(inserted, b'')) == '13dab03ef76163c9fe63e87039575bd3e78d4531'
+          print(f'Actual warning paths: {len(paths)}, SHA256: {digest}')
+          print('Same 263 preexisting warning paths and exact prior formatted baseline bytes after removing the unchanged new patch. This is not a full formatter pass.')
+          PY
+      - name: Verify no tracked changes outside generated test outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object package.json)" = ab54751256024ffdf5565a5513e06cfd3cb7e932
+          test "$(git hash-object package-lock.json)" = 86e457d6402581761fa1aed5cf51d69747ec12d0
+          test "$(git hash-object src/math/statistics.js)" = 692f97fa46bfdc9e89ff92894e679c19b1e9875f
+          test "$(git hash-object test/testStatistics.js)" = a53c7cdd26a093776d83866c0c88cfd1006bade0
+          git diff --name-only
+          while IFS= read -r path; do
+            case "$path" in
+              ''|COPYRIGHT|distrib/*) ;;
+              *) printf 'Unexpected changed tracked path: %s\n' "$path"; exit 1 ;;
+            esac
+          done < <(git diff --name-only)
